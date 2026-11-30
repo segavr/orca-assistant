@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from .spec import CalcSpec, Task
 
-# Functionals with exact exchange: use RIJCOSX to keep them affordable.
-_HYBRIDS = {
-    "b3lyp", "pbe0", "tpssh", "m06-2x", "cam-b3lyp",
-    "wb97x-d3", "wb97x-d3bj", "wb97x-v", "wb97x-d4", "wb97m-v",
-}
+# Pure functionals checked on ORCA 6.1.1 to run with plain RI. Every functional
+# with exact exchange needs RIJCOSX (plain RI stops with "RI is on but the HF
+# exchange must be handled somehow"), and RIJCOSX also runs with pure ones, so any
+# functional not listed here gets RIJCOSX.
+_PURE = {"pbe", "bp86", "blyp", "tpss", "r2scan"}
 
 _TASK_KEYWORDS = {
     Task.SP: [],
@@ -19,16 +19,20 @@ _TASK_KEYWORDS = {
 }
 
 
+# Names that ORCA 6.1.1 rejected in real runs -> the name it accepts.
+_ORCA_NAMES = {"m06-2x": "M062X"}
+
+
 def _bang_line(spec: CalcSpec) -> str:
     m = spec.method
-    kw: list[str] = [m.functional]
+    kw: list[str] = [_ORCA_NAMES.get(m.functional.lower(), m.functional)]
     if m.basis and not m.is_composite:
         kw.append(m.basis)
     if m.dispersion and not m.is_composite:
         kw.append(m.dispersion)
     if not m.is_composite:
         kw.append("def2/J")
-        kw.append("RIJCOSX" if m.functional.lower() in _HYBRIDS else "RI")
+        kw.append("RI" if m.functional.lower() in _PURE else "RIJCOSX")
     if spec.tight_scf:
         kw.append("TightSCF")
     kw.extend(_TASK_KEYWORDS[spec.task])

@@ -20,6 +20,7 @@ _OPT_MAX = re.compile(
     r"optimization cycles")
 _ERR_TERM = re.compile(r"ORCA finished by error termination in (\S+)")
 _FILE_MSG = re.compile(r"^\[file [^\]]*\]:[ \t]*(\S.*)$", re.M)
+_PLAIN_ERROR = re.compile(r"^Error:\s*(\S.*)$", re.M)
 _FREQ = re.compile(
     r"^\s*(\d+):\s+(-?\d+\.\d+)\s+cm\*\*-1(\s+\*\*\*imaginary mode\*\*\*)?\s*$")
 _TS_INPUT = re.compile(r"^\|\s*\d+>\s*!.*\b(?:OptTS|NEB-TS|ScanTS)\b", re.I | re.M)
@@ -153,11 +154,50 @@ def _imaginary(text: str) -> Finding | None:
                    "in a minimum search", f"{listed} cm-1", hint)
 
 
+def _ri_exchange(text: str) -> Finding | None:
+    if "RI is on but the HF exchange must be handled somehow" not in text:
+        return None
+    return Finding(
+        "ri_needs_exchange", "error", "RI needs a treatment of the HF exchange",
+        "RI is on but the HF exchange must be handled somehow",
+        "A functional with exact exchange cannot use plain RI. ORCA offers RIJCOSX "
+        "(chain-of-spheres, the usual choice), RIJK and RIJDX: replace RI by one of them.")
+
+
+def _orca_error(text: str) -> Finding:
+    """Generic ORCA error: messages printed as '[file ...]: <message>' and/or
+    'aborting the run', without a more specific rule."""
+    msgs: list[str] = []
+    for m in _FILE_MSG.finditer(text):
+        msg = m.group(1).strip()
+        if msg not in msgs:
+            msgs.append(msg)
+    lines = text.splitlines()
+    first = next((i for i, l in enumerate(lines) if l.startswith("[file ")), None)
+    context: list[str] = []
+    if first is not None:
+        for l in reversed(lines[:first]):
+            if l.strip() and not l.startswith("[file "):
+                context.insert(0, l.strip())
+            if len(context) == 2:
+                break
+    plain = [m.strip() for m in _PLAIN_ERROR.findall(text)]
+    if plain:
+        evidence = "; ".join(dict.fromkeys(plain))[:300]
+    else:
+        evidence = "; ".join(msgs[:3]) or "ORCA aborted the run"
+        if context:
+            evidence += " (just before: " + " / ".join(context) + ")"
+    return Finding("orca_error", "error", "ORCA stopped with an error", evidence,
+                   "Read the lines above the first '[file ...]' message in the output; this "
+                   "error has no specific rule yet.")
+
+
 def diagnose(text: str) -> list[Finding]:
     terminated_ok = NORMAL in text
     specific = [f for f in (_input_error(text), _multiplicity(text),
                             _scf(text, terminated_ok), _opt_limit(text),
-                            _imaginary(text)) if f]
+                            _imaginary(text), _ri_exchange(text)) if f]
 
     if not any(f.severity == "error" for f in specific):
         err = _ERR_TERM.search(text)
@@ -169,6 +209,8 @@ def diagnose(text: str) -> list[Finding]:
                 msgs[-1] if msgs else "no message printed",
                 "Read the last lines of the output for the reason; this error has no "
                 "specific rule yet."))
+        elif not terminated_ok and (_FILE_MSG.search(text) or "aborting the run" in text):
+            specific.append(_orca_error(text))
         elif not terminated_ok:
             if not text.strip():
                 specific.append(Finding(

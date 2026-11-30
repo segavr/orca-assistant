@@ -29,6 +29,15 @@ Z = {sym: i for i, sym in enumerate(ELEMENTS, 1)}
 _NO_END = {"maxcore", "base", "moinp", "id"}
 _BASIS_PREFIX = re.compile(r"^(def2[-/]|cc-p|aug-cc|6-31|6-311|sto-)", re.I)
 _DISPERSION = {"d3", "d3bj", "d3zero", "d4"}
+# Names that ORCA 6.1.1 rejected in real runs -> the name it accepts.
+KNOWN_REJECTED = {"m06-2x": "M062X"}
+# Functionals with exact exchange that ORCA 6.1.1 accepted, all of which stop with
+# "RI is on but the HF exchange must be handled somehow" when given plain RI.
+VERIFIED_HYBRIDS = {
+    "b3lyp", "pbe0", "b3pw91", "x3lyp", "pw6b95", "m06", "m062x", "m06-2x", "wb97x",
+    "wb97", "cam-b3lyp", "tpssh", "wb97x-d3", "wb97x-d3bj", "wb97x-d4", "wb97x-v",
+    "wb97m-v",
+}
 DEFAULT_MAXCORE_MB = 1024      # shown as "Max core memory" default in ORCA
 SCF_MAXITER_DEFAULT = 125      # printed in real outputs: "Maximum # iterations MaxIter .... 125"
 GEOM_MAXITER_DEFAULT = 50      # printed in real outputs: "Max. no of cycles MaxIter .... 50"
@@ -173,6 +182,12 @@ def _keywords(lines: list[str], issues: list[InpIssue]) -> list[str]:
                     "rejects duplicated keywords", i + 1))
                 continue
             seen[low] = i + 1
+            if low in KNOWN_REJECTED:
+                issues.append(InpIssue(
+                    "warning", "rejected_name",
+                    f"ORCA 6.1.1 rejected '{tok}' in our tests; the accepted name is "
+                    f"{KNOWN_REJECTED[low]}", i + 1))
+                continue
             if low in lookup or "(" in tok or "/" in tok:
                 continue
             close = difflib.get_close_matches(low, list(lookup), n=1, cutoff=0.85)
@@ -190,6 +205,12 @@ def _keywords(lines: list[str], issues: list[InpIssue]) -> list[str]:
 
 def _method(tokens: list[str], text: str, issues: list[InpIssue]) -> None:
     low = [t.lower() for t in tokens]
+    hybrid = next((t for t in low if t in VERIFIED_HYBRIDS), None)
+    if hybrid and "ri" in low and not any(t in low for t in ("rijcosx", "rijk", "rijdx", "rijonx")):
+        issues.append(InpIssue("error", "ri_needs_exchange",
+                               f"plain RI with the hybrid functional {hybrid}: ORCA stops with "
+                               "'RI is on but the HF exchange must be handled somehow'; add "
+                               "RIJCOSX (or RIJK / RIJDX)"))
     if any(t.endswith("-3c") for t in low) and any(_BASIS_PREFIX.match(t) for t in low):
         issues.append(InpIssue("warning", "composite_with_basis",
                                "a composite -3c method defines its own basis set; an extra "

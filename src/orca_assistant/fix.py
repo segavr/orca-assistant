@@ -24,7 +24,7 @@ COMMON_KEYWORDS = [
     "def2-TZVPPD", "def2-QZVP", "def2-QZVPP", "def2-QZVPD", "def2-QZVPPD",
     "cc-pVDZ", "cc-pVTZ", "cc-pVQZ", "aug-cc-pVDZ", "aug-cc-pVTZ", "aug-cc-pVQZ",
     "6-31G", "6-31G*", "6-31+G*", "6-311G**", "6-311+G**", "STO-3G",
-    "B3LYP", "PBE0", "PBE", "BP86", "TPSS", "TPSSh", "M06-2X", "CAM-B3LYP", "wB97X-D3",
+    "B3LYP", "PBE0", "PBE", "BP86", "TPSS", "TPSSh", "M062X", "M06", "CAM-B3LYP", "wB97X-D3",
     "wB97X-D3BJ", "wB97X-V", "wB97M-V", "r2SCAN-3c", "B97-3c", "PBEh-3c", "HF-3c",
     "HF", "MP2", "CCSD(T)", "DLPNO-CCSD(T)", "D3BJ", "D3ZERO", "D4",
     "Opt", "TightOpt", "OptTS", "Freq", "NumFreq", "TightSCF", "SlowConv",
@@ -148,6 +148,23 @@ def _fix_opt(inp: str, out_text: str, geometry_text: str | None, res: FixResult)
     return inp
 
 
+def _fix_ri(inp: str, res: FixResult) -> str:
+    """Plain RI with an exact-exchange functional: use RIJCOSX (one of the three
+    keywords ORCA itself lists; same method, different integral approximation)."""
+    changed = False
+    lines = inp.split("\n")
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("!"):
+            new = re.sub(r"(?<![\w-])RI(?![\w-])", "RIJCOSX", line, flags=re.I)
+            if new != line:
+                lines[i], changed = new, True
+    if not changed:
+        res.skipped.append("RI: no standalone RI keyword found on a '!' line to replace.")
+        return inp
+    res.changes.append("! line: RI -> RIJCOSX")
+    return "\n".join(lines)
+
+
 def _valid_multiplicities(electrons: int) -> list[int]:
     return [k for k in range(1, min(electrons + 1, 9) + 1) if (k - 1) % 2 == electrons % 2]
 
@@ -198,6 +215,8 @@ def make_fix(inp_text: str, out_text: str, multiplicity: int | None = None,
         text = _fix_scf(text, res)
     if "opt_not_converged" in findings:
         text = _fix_opt(text, out_text, geometry_text, res)
+    if "ri_needs_exchange" in findings:
+        text = _fix_ri(text, res)
     if "bad_multiplicity" in findings:
         text = _fix_multiplicity(text, out_text, multiplicity, res)
     elif multiplicity is not None:
@@ -212,6 +231,7 @@ def make_fix(inp_text: str, out_text: str, multiplicity: int | None = None,
                                       "displacement along the normal mode)."),
             ("ts_imaginary_count", "Transition-state frequency count: not automated."),
             ("error_termination", "ORCA error without a specific rule: not automated."),
+            ("orca_error", "ORCA error without a specific rule: not automated."),
             ("truncated_output", "Output ends abruptly: nothing to fix in the input."),
             ("input_error", "Input error: fix it by hand as described by ORCA.")):
         if code in findings:

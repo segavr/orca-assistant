@@ -21,6 +21,7 @@ from .lint import lint
 from .parser import ParsedOutput, parse_file
 from .jobqueue import all_ok, format_results, run_queue
 from .plot import PlotUnavailable, plot_ir, plot_opt
+from .scan import format_scan, parse_scan, plot_scan
 from .render import render_input
 from .resources import detect_hardware, suggest_resources
 from .spec import CalcSpec, atoms_from_xyz
@@ -200,6 +201,8 @@ def cmd_plot(args) -> int:
     try:
         if args.kind == "opt":
             plot_opt(ex.opt_steps, dest)
+        elif args.kind == "scan":
+            plot_scan(parse_scan(args.file.read_text(errors="replace")), dest)
         else:
             plot_ir(ex.ir_modes, dest, scale=args.scale, fwhm=args.fwhm)
     except (PlotUnavailable, ValueError) as exc:
@@ -369,6 +372,22 @@ def cmd_doctor(args) -> int:
     return 0 if report.ok else 1
 
 
+def cmd_scan(args) -> int:
+    if not args.file.exists():
+        print(f"file not found: {args.file}", file=sys.stderr)
+        return 3
+    points = parse_scan(args.file.read_text(errors="replace"))
+    if not points:
+        print("no relaxed surface scan results found in the output", file=sys.stderr)
+        return 1
+    try:
+        sys.stdout.write(format_scan(points, energy=args.energy, csv=args.csv))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_parse(args) -> int:
     res = parse_file(args.output)
     extras = extract(args.output.read_text(errors="replace"))
@@ -442,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.set_defaults(func=cmd_watch)
 
     pl = sub.add_parser("plot", help="PNG plot from an .out file: optimisation profile or IR spectrum")
-    pl.add_argument("kind", choices=["opt", "ir"])
+    pl.add_argument("kind", choices=["opt", "ir", "scan"])
     pl.add_argument("file", type=Path)
     pl.add_argument("-o", "--output", type=Path, help="default: <file>_<kind>.png next to the .out")
     pl.add_argument("--scale", type=float, default=1.0,
@@ -522,6 +541,14 @@ def build_parser() -> argparse.ArgumentParser:
     dr = sub.add_parser("doctor", help="check the environment: which ORCA is used, "
                                        "optional packages, cores and memory")
     dr.set_defaults(func=cmd_doctor)
+
+    sc = sub.add_parser("scan", help="table of a relaxed surface scan, energies relative to "
+                                     "the lowest point")
+    sc.add_argument("file", type=Path)
+    sc.add_argument("--energy", choices=["actual", "scf"], default="actual",
+                    help="which of ORCA's two energy columns to use (default: actual)")
+    sc.add_argument("--csv", action="store_true")
+    sc.set_defaults(func=cmd_scan)
 
     pa = sub.add_parser("parse", help="summarise an ORCA .out file")
     pa.add_argument("output", type=Path)

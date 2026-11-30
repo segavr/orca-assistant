@@ -21,6 +21,8 @@ _RE_RUNTIME = re.compile(
 )
 
 IMAG_THRESHOLD_CM1 = -1.0  # frequencies below this count as imaginary
+# ORCA echoes the input as '|  1> ! ...'; a transition-state job has OptTS/NEB-TS/ScanTS.
+_RE_TS_INPUT = re.compile(r"^\|\s*\d+>\s*!.*\b(?:OptTS|NEB-TS|ScanTS)\b", re.I | re.M)
 
 
 @dataclass
@@ -35,6 +37,7 @@ class ParsedOutput:
     gibbs_eh: float | None = None
     warnings: list[str] = field(default_factory=list)
     runtime_s: float | None = None
+    expects_ts: bool = False           # the input asked for a transition-state search
 
     @property
     def problems(self) -> list[str]:
@@ -43,7 +46,13 @@ class ParsedOutput:
             out.append("ORCA did not terminate normally")
         if self.opt_converged is False:
             out.append("geometry optimisation did not converge")
-        if self.n_imaginary:
+        if self.expects_ts:
+            if self.frequencies_cm1 and self.n_imaginary != 1:
+                out.append(
+                    f"transition-state search needs exactly 1 imaginary frequency, "
+                    f"found {self.n_imaginary}"
+                )
+        elif self.n_imaginary:
             out.append(
                 f"{self.n_imaginary} imaginary frequenc"
                 f"{'y' if self.n_imaginary == 1 else 'ies'} "
@@ -111,6 +120,7 @@ def parse_output(text: str) -> ParsedOutput:
     res.final_energy_eh = _last_float(_RE_ENERGY, text)
     res.frequencies_cm1 = _parse_frequencies(lines)
     res.n_imaginary = sum(f < IMAG_THRESHOLD_CM1 for f in res.frequencies_cm1)
+    res.expects_ts = bool(_RE_TS_INPUT.search(text))
     res.zpe_eh = _last_float(_RE_ZPE, text)
     res.enthalpy_eh = _last_float(_RE_ENTHALPY, text)
     res.gibbs_eh = _last_float(_RE_GIBBS, text)
