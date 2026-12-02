@@ -22,6 +22,8 @@ class Task(str, Enum):
     OPT_FREQ = "opt_freq"  # optimisation + frequencies
     SCAN = "scan"          # relaxed surface scan
     TS = "ts"              # transition-state optimisation + frequencies
+    TDDFT = "tddft"        # excited states (TD-DFT)
+    NMR = "nmr"            # NMR shielding constants
 
 
 class Atom(BaseModel):
@@ -100,6 +102,10 @@ class ScanSpec(BaseModel):
         return self
 
 
+class TddftSpec(BaseModel):
+    nroots: int = Field(5, ge=1, le=100)   # number of excited states
+
+
 class Resources(BaseModel):
     nprocs: int = Field(4, ge=1)
     maxcore_mb: int = Field(2000, ge=200)  # per core, as in ORCA's %maxcore
@@ -111,6 +117,7 @@ class CalcSpec(BaseModel):
     method: Method = Field(default_factory=Method)
     resources: Resources = Field(default_factory=Resources)
     scan: ScanSpec | None = None
+    tddft: TddftSpec | None = None
     tight_scf: bool = True
 
     @model_validator(mode="after")
@@ -122,4 +129,10 @@ class CalcSpec(BaseModel):
         n = len(self.molecule.atoms)
         if self.scan and any(i < 0 or i >= n for i in self.scan.atoms):
             raise ValueError("scan atom index out of range (0-based)")
+        if self.task == Task.TDDFT and self.tddft is None:
+            self.tddft = TddftSpec()
+        if self.task != Task.TDDFT and self.tddft is not None:
+            raise ValueError("tddft specification given but task is not 'tddft'")
+        if self.method.functional.lower().startswith("dlpno-") and self.task != Task.SP:
+            raise ValueError("DLPNO methods are only supported for single points (task 'sp')")
         return self

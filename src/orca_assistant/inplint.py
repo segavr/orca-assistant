@@ -31,6 +31,8 @@ _BASIS_PREFIX = re.compile(r"^(def2[-/]|cc-p|aug-cc|6-31|6-311|sto-)", re.I)
 _DISPERSION = {"d3", "d3bj", "d3zero", "d4"}
 # Names that ORCA 6.1.1 rejected in real runs -> the name it accepts.
 KNOWN_REJECTED = {"m06-2x": "M062X"}
+# CPCM solvent names that ORCA 6.1.1 rejected in real runs.
+KNOWN_REJECTED_SOLVENTS = {"carbontetrachloride", "furan", "dichloroethane"}
 # Functionals with exact exchange that ORCA 6.1.1 accepted, all of which stop with
 # "RI is on but the HF exchange must be handled somehow" when given plain RI.
 VERIFIED_HYBRIDS = {
@@ -205,6 +207,11 @@ def _keywords(lines: list[str], issues: list[InpIssue]) -> list[str]:
 
 def _method(tokens: list[str], text: str, issues: list[InpIssue]) -> None:
     low = [t.lower() for t in tokens]
+    for t in low:
+        sm = re.fullmatch(r"cpcm\((.+)\)", t)
+        if sm and sm.group(1) in KNOWN_REJECTED_SOLVENTS:
+            issues.append(InpIssue("warning", "rejected_solvent",
+                                   f"ORCA 6.1.1 rejected the CPCM solvent '{sm.group(1)}' in our tests"))
     hybrid = next((t for t in low if t in VERIFIED_HYBRIDS), None)
     if hybrid and "ri" in low and not any(t in low for t in ("rijcosx", "rijk", "rijdx", "rijonx")):
         issues.append(InpIssue("error", "ri_needs_exchange",

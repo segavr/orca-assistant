@@ -16,6 +16,8 @@ _TASK_KEYWORDS = {
     Task.OPT_FREQ: ["Opt", "Freq"],
     Task.SCAN: ["Opt"],
     Task.TS: ["OptTS", "Freq"],
+    Task.TDDFT: [],
+    Task.NMR: ["NMR"],
 }
 
 
@@ -25,6 +27,15 @@ _ORCA_NAMES = {"m06-2x": "M062X"}
 
 def _bang_line(spec: CalcSpec) -> str:
     m = spec.method
+    if m.functional.lower().startswith("dlpno-"):
+        # Checked on ORCA 6.1.1: "! DLPNO-CCSD(T) def2-SVP AutoAux TightPNO" runs.
+        kw = [m.functional] + ([m.basis] if m.basis else []) + ["AutoAux", "TightPNO"]
+        if spec.tight_scf:
+            kw.append("TightSCF")
+        kw.extend(_TASK_KEYWORDS[spec.task])
+        if m.solvent:
+            kw.append(f"CPCM({m.solvent})")
+        return "! " + " ".join(kw)
     kw: list[str] = [_ORCA_NAMES.get(m.functional.lower(), m.functional)]
     if m.basis and not m.is_composite:
         kw.append(m.basis)
@@ -57,6 +68,8 @@ def render_input(spec: CalcSpec) -> str:
         ]
     elif spec.task == Task.TS:
         out.append("%geom Calc_Hess true end")
+    elif spec.task == Task.TDDFT and spec.tddft:
+        out.append(f"%tddft NRoots {spec.tddft.nroots} end")
 
     mol = spec.molecule
     out.append(f"* xyz {mol.charge} {mol.multiplicity}")

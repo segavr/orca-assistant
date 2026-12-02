@@ -21,6 +21,10 @@ _RE_RUNTIME = re.compile(
 )
 
 IMAG_THRESHOLD_CM1 = -1.0  # frequencies below this count as imaginary
+# In a TD-DFT single point ORCA's FINAL SINGLE POINT ENERGY is that of the first
+# excited state; the ground state is the 'Total Energy' of the TOTAL SCF ENERGY block.
+_RE_TOTAL_SCF = re.compile(r"^Total Energy\s+:\s+" + _FLOAT + r"\s+Eh", re.M)
+_RE_TDDFT = re.compile(r"^TD-DFT(?:/TDA)? EXCITED STATES", re.M)
 # ORCA echoes the input as '|  1> ! ...'; a transition-state job has OptTS/NEB-TS/ScanTS.
 _RE_TS_INPUT = re.compile(r"^\|\s*\d+>\s*!.*\b(?:OptTS|NEB-TS|ScanTS)\b", re.I | re.M)
 
@@ -38,6 +42,7 @@ class ParsedOutput:
     warnings: list[str] = field(default_factory=list)
     runtime_s: float | None = None
     expects_ts: bool = False           # the input asked for a transition-state search
+    excited_state_energy_eh: float | None = None  # TD-DFT: energy of the first excited state
 
     @property
     def problems(self) -> list[str]:
@@ -121,6 +126,11 @@ def parse_output(text: str) -> ParsedOutput:
     res.frequencies_cm1 = _parse_frequencies(lines)
     res.n_imaginary = sum(f < IMAG_THRESHOLD_CM1 for f in res.frequencies_cm1)
     res.expects_ts = bool(_RE_TS_INPUT.search(text))
+    if _RE_TDDFT.search(text) and "GEOMETRY OPTIMIZATION CYCLE" not in text:
+        ground = _last_float(_RE_TOTAL_SCF, text)
+        if ground is not None:
+            res.excited_state_energy_eh = res.final_energy_eh
+            res.final_energy_eh = ground
     res.zpe_eh = _last_float(_RE_ZPE, text)
     res.enthalpy_eh = _last_float(_RE_ENTHALPY, text)
     res.gibbs_eh = _last_float(_RE_GIBBS, text)

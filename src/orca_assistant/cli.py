@@ -21,6 +21,7 @@ from .lint import lint
 from .parser import ParsedOutput, parse_file
 from .jobqueue import all_ok, format_results, run_queue
 from .plot import PlotUnavailable, plot_ir, plot_opt
+from .props import format_properties, parse_properties
 from .scan import format_scan, parse_scan, plot_scan
 from .render import render_input
 from .resources import detect_hardware, suggest_resources
@@ -41,6 +42,9 @@ def print_summary(res: ParsedOutput) -> None:
     print(f"terminated normally : {res.terminated_normally}")
     print(f"optimisation        : {res.opt_converged}")
     print(f"final energy        : {fmt(res.final_energy_eh, ' Eh')}")
+    if res.excited_state_energy_eh is not None:
+        print(f"root-1 energy       : {fmt(res.excited_state_energy_eh, ' Eh')}  "
+              "(first excited state; the final energy above is the ground state)")
     if res.frequencies_cm1:
         print(f"frequencies (cm-1)  : {', '.join(f'{f:.1f}' for f in res.frequencies_cm1)}")
         print(f"imaginary           : {res.n_imaginary}")
@@ -388,6 +392,18 @@ def cmd_scan(args) -> int:
     return 0
 
 
+def cmd_props(args) -> int:
+    if not args.file.exists():
+        print(f"file not found: {args.file}", file=sys.stderr)
+        return 3
+    props = parse_properties(args.file.read_text(errors="replace"))
+    if args.json:
+        print(json.dumps(props.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        sys.stdout.write(format_properties(props))
+    return 1 if props.empty() else 0
+
+
 def cmd_parse(args) -> int:
     res = parse_file(args.output)
     extras = extract(args.output.read_text(errors="replace"))
@@ -549,6 +565,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="which of ORCA's two energy columns to use (default: actual)")
     sc.add_argument("--csv", action="store_true")
     sc.set_defaults(func=cmd_scan)
+
+    pr = sub.add_parser("props", help="TD-DFT excitations, NMR shieldings and DLPNO-CCSD(T) "
+                                     "energies from an .out file")
+    pr.add_argument("file", type=Path)
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(func=cmd_props)
 
     pa = sub.add_parser("parse", help="summarise an ORCA .out file")
     pa.add_argument("output", type=Path)

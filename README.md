@@ -239,3 +239,21 @@ maximum (a candidate TS starting structure); `plot scan file.out` draws it.
 Scans over two or more coordinates are not parsed. For a transition-state job
 (`OptTS`), exactly one imaginary frequency is the expected result and is not
 reported as a problem.
+
+## More calculation types
+
+`task` can also be `tddft` (excited states, `tddft.nroots`, default 5) and `nmr`
+(NMR shieldings). `DLPNO-CCSD(T)` is accepted as the method name for single
+points and is written as `! DLPNO-CCSD(T) <basis> AutoAux TightPNO`; DLPNO
+optimisations are not supported because they were not checked.
+`orca-assistant props job.out [--json]` prints the excited-state table
+(transition, energy in eV and cm-1, wavelength, oscillator strength), the NMR
+isotropic shieldings (ppm; a chemical shift needs a reference value) and the
+DLPNO-CCSD(T) reference, correlation and total energies. All of these formats
+come from real ORCA 6.1.1 outputs. Of 32 CPCM solvent names tried, 29 were
+accepted (rejected: `carbontetrachloride`, `furan`, `dichloroethane`).
+
+In a TD-DFT single point ORCA prints the energy of the first excited state as
+its final single-point energy. `parse` and `table` therefore report the
+ground-state energy as the energy of such a calculation and show the
+excited-state energy on a separate line.
