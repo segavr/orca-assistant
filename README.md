@@ -257,3 +257,32 @@ In a TD-DFT single point ORCA prints the energy of the first excited state as
 its final single-point energy. `parse` and `table` therefore report the
 ground-state energy as the energy of such a calculation and show the
 excited-state energy on a separate line.
+
+## Geometries
+
+`orca-assistant convert file [-o out.xyz] [--block]` reads `.xyz`, `.mol` / `.sdf`
+(V2000, first molecule), `.pdb` (first model), `.inp` (the `* xyz` block, with
+its charge and multiplicity) and `.out` (the last geometry printed) and writes an
+`.xyz` file, or with `--block` a ready `* xyz charge mult ... *` block for an
+input. `orca-assistant smiles "C[S@](=O)c1ccccc1" [-o out.xyz] [--seed N]
+[--no-opt] [--block]` builds a 3D structure with RDKit (optional:
+`pip install "orca-assistant[chem]"`): hydrogens are added, the structure is
+embedded with ETKDG and cleaned up with MMFF; stereo marks (`@`, `@@`, `/`, `\`)
+are respected, including at the sulfur of a sulfoxide (the two enantiomers come
+out as mirror images). Charge and multiplicity are taken from the SMILES. A
+force-field geometry is only a starting point: optimise it with ORCA.
+
+## Barriers and rates
+
+`orca-assistant barrier reactant.out ts.out [--sp-reactant a.out --sp-ts b.out]
+[--enantiomerization] [--json]` takes a reactant minimum and a transition state,
+both with finished frequency calculations, and reports the activation energies
+(electronic, with zero-point energy, enthalpy, Gibbs free energy), the Eyring
+rate constant (kappa = 1, no tunnelling) and the half-life. The Gibbs energies
+refer to the temperature of ORCA's thermochemistry, which is read from the
+outputs. With single points at a higher level, the electronic part is replaced:
+dG(composite) = dE(single points) + the Gibbs correction of the frequency runs.
+For a step that interconverts two enantiomers, `--enantiomerization` also gives
+the racemisation rate 2k and the half-life of the enantiomeric excess. The
+transition state must have exactly one imaginary frequency. Checked on the
+inversion of ammonia (B3LYP-D3BJ/def2-SVP: dE = 5.93, dG = 4.79 kcal/mol).

@@ -9,6 +9,7 @@ dependencies = ["pydantic>=2.5"]
 dev = ["pytest"]
 llm = ["anthropic>=0.40"]
 plot = ["matplotlib>=3.5"]
+chem = ["rdkit"]
 
 [project.scripts]
 orca-assistant = "orca_assistant.cli:main"

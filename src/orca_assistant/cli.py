@@ -14,6 +14,9 @@ from .autorun import (default_runner, format_journal, format_summary, next_journ
 from .diagnose import diagnose, format_findings
 from .extract import extract, parse_geometries, write_xyz
 from .fix import make_fix, next_fix_path
+from .geometry import GeometryError, orca_block, read_geometry, smiles_to_geometry, to_xyz
+from .kinetics import (DEFAULT_TEMPERATURE, compute_barrier, format_barrier,
+                       temperature_from_output)
 from .inplint import format_issues, lint_input
 from .doctor import run_doctor
 from .orcafind import find_orca
@@ -404,6 +407,75 @@ def cmd_props(args) -> int:
     return 1 if props.empty() else 0
 
 
+def cmd_convert(args) -> int:
+    if not args.file.exists():
+        print(f"file not found: {args.file}", file=sys.stderr)
+        return 3
+    try:
+        geo = read_geometry(args.file)
+    except GeometryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for note in geo.notes:
+        print(f"[note] {note}", file=sys.stderr)
+    if args.block:
+        if geo.charge is None:
+            print("[note] this format has no charge/multiplicity: 0 1 written", file=sys.stderr)
+        text = orca_block(geo)
+    else:
+        text = to_xyz(geo, f"from {args.file.name}")
+    _emit(text, args.output)
+    return 0
+
+
+def cmd_smiles(args) -> int:
+    try:
+        geo = smiles_to_geometry(args.smiles, seed=args.seed, optimize=not args.no_opt)
+    except GeometryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for note in geo.notes:
+        print(f"[note] {note}", file=sys.stderr)
+    print(f"charge {geo.charge}, multiplicity {geo.multiplicity} (from the SMILES)", file=sys.stderr)
+    _emit(orca_block(geo) if args.block else to_xyz(geo, f"SMILES {args.smiles}"), args.output)
+    return 0
+
+
+def cmd_barrier(args) -> int:
+    files = [args.reactant, args.ts] + ([args.sp_reactant, args.sp_ts] if args.sp_reactant else [])
+    if bool(args.sp_reactant) != bool(args.sp_ts):
+        print("error: give both --sp-reactant and --sp-ts, or neither", file=sys.stderr)
+        return 1
+    for f in files:
+        if not f.exists():
+            print(f"file not found: {f}", file=sys.stderr)
+            return 3
+    temps = {t for t in (temperature_from_output(f.read_text(errors="replace"))
+                         for f in (args.reactant, args.ts)) if t is not None}
+    if len(temps) > 1:
+        print(f"error: the two outputs were computed at different temperatures: {sorted(temps)}",
+              file=sys.stderr)
+        return 1
+    found_temperature = bool(temps)
+    temperature = temps.pop() if temps else DEFAULT_TEMPERATURE
+    try:
+        result = compute_barrier(
+            parse_file(args.reactant), parse_file(args.ts),
+            parse_file(args.sp_reactant) if args.sp_reactant else None,
+            parse_file(args.sp_ts) if args.sp_ts else None,
+            temperature=temperature, enantiomerization=args.enantiomerization)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if not found_temperature:
+        result.notes.append(f"temperature not found in the outputs: {DEFAULT_TEMPERATURE} K assumed")
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        sys.stdout.write(format_barrier(result))
+    return 0
+
+
 def cmd_parse(args) -> int:
     res = parse_file(args.output)
     extras = extract(args.output.read_text(errors="replace"))
@@ -571,6 +643,35 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("file", type=Path)
     pr.add_argument("--json", action="store_true")
     pr.set_defaults(func=cmd_props)
+
+    cv = sub.add_parser("convert", help="read .xyz/.mol/.sdf/.pdb/.inp/.out and write .xyz "
+                                        "(or an ORCA coordinate block)")
+    cv.add_argument("file", type=Path)
+    cv.add_argument("-o", "--output", type=Path)
+    cv.add_argument("--block", action="store_true",
+                    help="write a '* xyz charge mult ... *' block instead of an .xyz file")
+    cv.set_defaults(func=cmd_convert)
+
+    sm = sub.add_parser("smiles", help="build a 3D starting structure from a SMILES string "
+                                       "(needs RDKit)")
+    sm.add_argument("smiles")
+    sm.add_argument("-o", "--output", type=Path)
+    sm.add_argument("--seed", type=int, default=42, help="random seed of the embedding (default 42)")
+    sm.add_argument("--no-opt", action="store_true", help="skip the force-field clean-up")
+    sm.add_argument("--block", action="store_true",
+                    help="write a '* xyz charge mult ... *' block instead of an .xyz file")
+    sm.set_defaults(func=cmd_smiles)
+
+    bar = sub.add_parser("barrier", help="activation energies and Eyring rate from a reactant "
+                                         "and a transition-state output (both with Freq)")
+    bar.add_argument("reactant", type=Path)
+    bar.add_argument("ts", type=Path)
+    bar.add_argument("--sp-reactant", type=Path, help="higher-level single point of the reactant")
+    bar.add_argument("--sp-ts", type=Path, help="higher-level single point of the TS")
+    bar.add_argument("--enantiomerization", action="store_true",
+                     help="the step interconverts two enantiomers: also report the racemisation rate")
+    bar.add_argument("--json", action="store_true")
+    bar.set_defaults(func=cmd_barrier)
 
     pa = sub.add_parser("parse", help="summarise an ORCA .out file")
     pa.add_argument("output", type=Path)
